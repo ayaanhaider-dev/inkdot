@@ -28,6 +28,9 @@ public sealed class OverlayWindow : Window
         Focusable = false;
         IsHitTestVisible = false;
         Content = Canvas;
+        // No theme needed: just show the canvas.
+        Template = new Avalonia.Controls.Templates.FuncControlTemplate<Window>((w, _) =>
+            new Avalonia.Controls.Presenters.ContentPresenter { [!Avalonia.Controls.Presenters.ContentPresenter.ContentProperty] = w[!ContentProperty] });
         Canvas.Idle += () =>
         {
             if (OperatingSystem.IsWindows()) Win.Hide(this);

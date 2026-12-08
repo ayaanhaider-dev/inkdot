@@ -153,6 +153,10 @@ public sealed class DriverService
         start.ArgumentList.Add(AppDataDirectory);
         start.UseShellExecute = false;
         start.CreateNoWindow = true; // the driver is a console program; on Windows this hides its console window
+        // The driver is small and busy: a small young-generation budget and no background GC keep it lean.
+        start.Environment["DOTNET_GCgen0size"] = "0x800000";
+        start.Environment["DOTNET_gcConcurrent"] = "0";
+        start.Environment["DOTNET_GCConserveMemory"] = "7";
         start.WorkingDirectory = Path.GetDirectoryName(start.FileName == "dotnet" ? start.ArgumentList[0] : start.FileName)!;
 
         Directory.CreateDirectory(AppDataDirectory);

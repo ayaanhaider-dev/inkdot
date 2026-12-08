@@ -21,9 +21,12 @@
     <PackageReference Include="Avalonia" Version="11.3.23" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
-    <!-- Live XAML reload while developing (Debug builds only). -->
-    <PackageReference Include="Avalonia.Markup.Xaml.Loader" Version="11.3.23" PrivateAssets="All" Publish="True" />
-    <PackageReference Include="HotAvalonia" Version="3.1.5" PrivateAssets="All" Publish="True" />
+  </ItemGroup>
+
+  <!-- Live XAML reload while developing (scripts/dev.sh). Kept out of Release: it costs memory. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <PackageReference Include="Avalonia.Markup.Xaml.Loader" Version="11.3.23" PrivateAssets="All" />
+    <PackageReference Include="HotAvalonia" Version="3.1.5" PrivateAssets="All" />
   </ItemGroup>
 
   <ItemGroup>

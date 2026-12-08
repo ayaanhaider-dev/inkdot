@@ -7,6 +7,7 @@ dist/
 
 # Tools
 .venv-dmg/
+.venv-hid/
 .vs/
 .idea/
 .vscode/

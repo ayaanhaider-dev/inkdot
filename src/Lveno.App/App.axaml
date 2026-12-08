@@ -24,16 +24,4 @@
     </NativeMenu>
   </NativeMenu.Menu>
 
-  <Application.Styles>
-    <FluentTheme>
-      <FluentTheme.Palettes>
-        <!-- Ember is the one spark. Everything else is paper, ink and stone. -->
-        <ColorPaletteResources x:Key="Light" Accent="#F2551D" AltHigh="#F4F4F1" RegionColor="#F4F4F1"
-                               BaseHigh="#121212" ChromeMediumLow="#FBFBF9" ErrorText="#C2410C" />
-        <ColorPaletteResources x:Key="Dark" Accent="#F2551D" AltHigh="#121212" RegionColor="#121212"
-                               BaseHigh="#F4F4F1" ChromeMediumLow="#1A1A19" ErrorText="#F2551D" />
-      </FluentTheme.Palettes>
-    </FluentTheme>
-    <StyleInclude Source="avares://Lveno/Theme/Styles.axaml" />
-  </Application.Styles>
 </Application>

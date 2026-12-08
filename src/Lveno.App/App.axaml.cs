@@ -11,6 +11,19 @@ namespace Lveno.App;
 public partial class App : Application
 {
     private MainWindow? _window;
+    private static Avalonia.Markup.Xaml.Styling.StyleInclude? _theme;
+
+    /// <summary>Loads the window theme when a window opens (about 13 MB, so not while in the menu bar).</summary>
+    public static void EnsureTheme()
+    {
+        if (_theme != null) return;
+        _theme = new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Lveno/"))
+        {
+            Source = new Uri("avares://Lveno/Theme/AppTheme.axaml"),
+        };
+        Current!.Styles.Add(_theme);
+    }
+
     private NativeMenu? _menu;
     private Overlay.EdgePushListener? _edgePush;
     private readonly Overlay.OverlayManager _overlays = new();
@@ -163,7 +176,7 @@ public partial class App : Application
     // App menu handlers (see App.axaml).
     private void OnAbout(object? sender, EventArgs e) => _window?.OpenPage(4);
     private void OnSettings(object? sender, EventArgs e) => _window?.OpenPage(0);
-    private void OnCloseWindow(object? sender, EventArgs e) => _window?.Close();
+    private void OnCloseWindow(object? sender, EventArgs e) => _window?.Hide();
     private void OnStartAtLogin(object? sender, EventArgs e)
     {
         try { LoginItem.SetEnabled(!LoginItem.IsEnabled); } catch { /* not in Applications */ }

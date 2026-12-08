@@ -31,6 +31,89 @@ public partial class MainWindow : Window, IShell
 
     public MainWindow()
     {
+        _driver.Disconnected += (_, _) => Dispatcher.UIThread.Post(async () => await OnDisconnectedAsync());
+        _driver.TabletsChanged += (_, tablets) => Dispatcher.UIThread.Post(async () => await OnTabletsChangedAsync(tablets.ToList()));
+        _driver.DeviceReport += (_, report) =>
+        {
+            // Reports without pressure mean the pen left the tablet.
+            float max = Session?.Tablet.Properties.Specifications.Pen?.MaxPressure ?? 8191;
+            float value = report.Data["Pressure"]?.ToObject<float>() is { } raw ? raw / max : -1;
+            var digitizer = Session?.Digitizer;
+            float px = report.Data["Position"]?["X"]?.ToObject<float>() / Math.Max(1f, digitizer?.MaxX ?? 1f) ?? 0.5f;
+            float py = report.Data["Position"]?["Y"]?.ToObject<float>() / Math.Max(1f, digitizer?.MaxY ?? 1f) ?? 0.5f;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_ui) return;
+                PressurePageView.OnRawPressure(value);
+                if (Onboarding.IsVisible) Onboarding.OnPen(value, px, py);
+            });
+        };
+
+        // Background checks: per-app buttons, XP-Pen's driver, and permissions while we wait for them.
+        _watch = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, async (_, _) => await WatchAsync());
+        _watch.Start();
+    }
+
+    // ---- Window built on demand ---------------------------------------------------------------
+    // The pages are built when the window opens and thrown away when it closes, so InkDot stays
+    // small while it sits in the menu bar. Everything that touches them checks _ui first.
+
+    private bool _ui;
+    private Action? _stateReplay; // the state screen to show again when the window is rebuilt
+
+    // The window you see is a fresh one each time it opens, holding this object's pages; closing it
+    // destroys it, and with it the graphics memory macOS keeps for an open (or merely hidden) window.
+    private Window? _host;
+
+    public new bool IsVisible => _host?.IsVisible == true;
+
+    public new void Show()
+    {
+        EnsureUi();
+        if (_host == null)
+        {
+            var content = Content;
+            Content = null;
+            _host = new Window
+            {
+                Title = Title, Icon = Icon, Width = Width, Height = Height, MinWidth = MinWidth, MinHeight = MinHeight,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                ExtendClientAreaToDecorationsHint = ExtendClientAreaToDecorationsHint,
+                ExtendClientAreaChromeHints = ExtendClientAreaChromeHints,
+                ExtendClientAreaTitleBarHeightHint = ExtendClientAreaTitleBarHeightHint,
+                Content = content,
+            };
+            _host.Bind(BackgroundProperty, _host.GetResourceObservable("Lv.Bg"));
+            // The dot's eyes follow your pen (or mouse) across the window.
+            _host.PointerMoved += (_, e) =>
+            {
+                if (!_ui) return;
+                var dot = StateView.IsVisible ? StateDot : Logo.Dot;
+                dot.LookAt(e.GetPosition(dot));
+            };
+            // Closing the window keeps InkDot in the menu bar; quit from the menu bar or with ⌘Q.
+            _host.Closed += (_, _) =>
+            {
+                _host = null;
+                _ = SetDebugAsync(false);
+                ReleaseUi();
+                // A window leaves its code loaded for good: restart quietly to get back to the small
+                // menu bar size, unless the window opened again meanwhile.
+                DispatcherTimer.RunOnce(() => { if (_host == null) Program.RestartQuietly(); }, TimeSpan.FromSeconds(3));
+            };
+        }
+        _host.Show();
+    }
+
+    public new void Activate() => _host?.Activate();
+
+    /// <summary>Closes the window (InkDot keeps running in the menu bar).</summary>
+    public new void Hide() => _host?.Close();
+
+    private void EnsureUi()
+    {
+        if (_ui) return;
+        App.EnsureTheme();
         InitializeComponent();
 
         NavArea.Click += (_, _) => ShowPage(AreaTab);
@@ -53,48 +136,26 @@ public partial class MainWindow : Window, IShell
 
         DragStrip.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-                BeginMoveDrag(e);
+            if (e.GetCurrentPoint(null).Properties.IsLeftButtonPressed)
+                _host?.BeginMoveDrag(e);
         };
 
-        // The dot's eyes follow your pen (or mouse) across the window.
-        PointerMoved += (_, e) =>
-        {
-            var dot = StateView.IsVisible ? StateDot : Logo.Dot;
-            dot.LookAt(e.GetPosition(dot));
-        };
+        _ui = true;
 
-        // Closing the window keeps Lveno in the menu bar. Quit from the menu bar or with ⌘Q.
-        Closing += (_, e) =>
-        {
-            if (e.CloseReason is not WindowCloseReason.ApplicationShutdown and not WindowCloseReason.OSShutdown)
-            {
-                e.Cancel = true;
-                Hide();
-                _ = SetDebugAsync(false);
-            }
-        };
+        if (Session != null) ReloadPages(); else UpdateSidebar();
+        ShowPage(_page);
+        XpPenWarning.IsVisible = Session != null && XpPenDriver.IsRunning;
+        _stateReplay?.Invoke();
+    }
 
-        _driver.Disconnected += (_, _) => Dispatcher.UIThread.Post(async () => await OnDisconnectedAsync());
-        _driver.TabletsChanged += (_, tablets) => Dispatcher.UIThread.Post(async () => await OnTabletsChangedAsync(tablets.ToList()));
-        _driver.DeviceReport += (_, report) =>
-        {
-            // Reports without pressure mean the pen left the tablet.
-            float max = Session?.Tablet.Properties.Specifications.Pen?.MaxPressure ?? 8191;
-            float value = report.Data["Pressure"]?.ToObject<float>() is { } raw ? raw / max : -1;
-            var digitizer = Session?.Digitizer;
-            float px = report.Data["Position"]?["X"]?.ToObject<float>() / Math.Max(1f, digitizer?.MaxX ?? 1f) ?? 0.5f;
-            float py = report.Data["Position"]?["Y"]?.ToObject<float>() / Math.Max(1f, digitizer?.MaxY ?? 1f) ?? 0.5f;
-            Dispatcher.UIThread.Post(() =>
-            {
-                PressurePageView.OnRawPressure(value);
-                if (Onboarding.IsVisible) Onboarding.OnPen(value, px, py);
-            });
-        };
-
-        // Background checks: per-app buttons, XP-Pen's driver, and permissions while we wait for them.
-        _watch = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, async (_, _) => await WatchAsync());
-        _watch.Start();
+    private void ReleaseUi()
+    {
+        if (!_ui) return;
+        _ui = false;
+        Content = null;
+        foreach (var field in typeof(MainWindow).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+            if (typeof(Control).IsAssignableFrom(field.FieldType))
+                field.SetValue(this, null);
     }
 
     // ---- Startup -------------------------------------------------------------------------------
@@ -116,7 +177,7 @@ public partial class MainWindow : Window, IShell
                 // Permissions are a step of the welcome setup. The background check starts the driver
                 // the moment both are allowed, while the setup carries on.
                 _permissionsShown = true;
-                if (!Onboarding.IsVisible)
+                if (!_ui || !Onboarding.IsVisible)
                     ShowOnboarding();
                 return;
             }
@@ -210,7 +271,7 @@ public partial class MainWindow : Window, IShell
         _appKey = null; // per-app copies must carry the new area too
         RememberAreaScreen();
         UpdateSidebar();
-        AreaPageView.Load(this);
+        if (_ui) AreaPageView.Load(this);
         SessionChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -218,7 +279,7 @@ public partial class MainWindow : Window, IShell
     private async Task CheckScreensAsync()
     {
         if (Session is not { } s || _handlingScreens || _starting) return;
-        AreaPageView.RefreshCursor();
+        if (_ui) AreaPageView.RefreshCursor();
 
         var layout = ScreenLayout.Current();
         if (layout.Count == 0) return;
@@ -301,6 +362,7 @@ public partial class MainWindow : Window, IShell
 
     private void ReloadPages()
     {
+        if (!_ui) { SessionChanged?.Invoke(this, EventArgs.Empty); return; }
         AreaPageView.Load(this);
         PressurePageView.Load(this);
         ButtonsPageView.Load(this);
@@ -341,16 +403,18 @@ public partial class MainWindow : Window, IShell
         if (!File.Exists(request)) return;
         File.Delete(request);
 
+        Show();
         var folder = Directory.CreateDirectory(Path.Combine(DriverService.AppDataDirectory, "Snapshots")).FullName;
+        var window = _host!;
         int current = _page;
         string[] names = ["1-area", "2-pressure", "3-buttons", "4-presets", "5-about"];
         for (int i = 0; i < names.Length; i++)
         {
             ShowPage(i);
             await Task.Delay(400);
-            var size = new Avalonia.PixelSize((int)Bounds.Width * 2, (int)Bounds.Height * 2);
+            var size = new Avalonia.PixelSize((int)window.Bounds.Width * 2, (int)window.Bounds.Height * 2);
             using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Avalonia.Vector(192, 192));
-            bitmap.Render(this);
+            bitmap.Render(window);
             bitmap.Save(Path.Combine(folder, names[i] + ".png"));
         }
         ShowPage(current);
@@ -377,9 +441,9 @@ public partial class MainWindow : Window, IShell
         {
             Onboarding.PreviewStep(this, step);
             await Task.Delay(450);
-            var size = new Avalonia.PixelSize((int)Bounds.Width * 2, (int)Bounds.Height * 2);
+            var size = new Avalonia.PixelSize((int)window.Bounds.Width * 2, (int)window.Bounds.Height * 2);
             using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Avalonia.Vector(192, 192));
-            bitmap.Render(this);
+            bitmap.Render(window);
             bitmap.Save(Path.Combine(folder, $"9-welcome-{step}.png"));
         }
         Onboarding.IsVisible = wasVisible;
@@ -395,6 +459,7 @@ public partial class MainWindow : Window, IShell
         var result = Path.Combine(DriverService.AppDataDirectory, "selftest.result");
         try
         {
+            EnsureUi();
             ShowPage(ButtonsTab);
             await ButtonsPageView.SelfTestPenScrollAsync();
             File.WriteAllText(result, "ok");
@@ -411,7 +476,7 @@ public partial class MainWindow : Window, IShell
         if (File.Exists(welcome)) { File.Delete(welcome); Show(); Activate(); ShowOnboarding(); }
         try { await SelfTestIfRequestedAsync(); } catch (Exception ex) { ErrorLog.Write(ex, "selftest"); }
         try { await SnapshotIfRequestedAsync(); } catch (Exception ex) { Console.Error.WriteLine("Snapshot failed: " + ex.Message); }
-        XpPenWarning.IsVisible = Session != null && XpPenDriver.IsRunning;
+        if (_ui) XpPenWarning.IsVisible = Session != null && XpPenDriver.IsRunning;
         try { await CheckScreensAsync(); } catch (Exception ex) { Console.Error.WriteLine("Screen check failed: " + ex.Message); }
 
         if (_permissionsShown)
@@ -496,7 +561,7 @@ public partial class MainWindow : Window, IShell
         {
             await Session.ApplyAsync();
             _appRuleActive = null; _appKey = null; // re-check per-app settings on the next tick
-            AreaPageView.Load(this); // e.g. shows or hides the mouse mode note
+            if (_ui) AreaPageView.Load(this); // e.g. shows or hides the mouse mode note
             UpdateSidebar();
             SessionChanged?.Invoke(this, EventArgs.Empty);
             RememberAreaScreen();
@@ -585,8 +650,8 @@ public partial class MainWindow : Window, IShell
     /// <summary>Draw on one screen (index) or on all of them (<see cref="ScreenMap.AllScreens"/>).</summary>
     public async Task SwitchScreenAsync(int index, bool announce = true)
     {
-        if (Session is not { } s)
-            return;
+        if (Session is not { } s || (index != ScreenMap.AllScreens && (index < 0 || index >= s.Displays.Count)))
+            return; // that screen went away
 
         var target = index == ScreenMap.AllScreens
             ? ScreenMath.AreaForAllScreens(s.Displays)
@@ -604,7 +669,7 @@ public partial class MainWindow : Window, IShell
 
         await ApplyAsync(!announce ? null
             : index == ScreenMap.AllScreens ? "Drawing on all screens." : $"Drawing on {s.ScreenName(index)}.");
-        AreaPageView.Load(this);
+        if (_ui) AreaPageView.Load(this);
     }
 
     public void ShowFromMenu()
@@ -614,7 +679,7 @@ public partial class MainWindow : Window, IShell
         _ = SetDebugAsync(WantsPenData);
     }
 
-    public void RefreshLoginToggle() => AboutPageView.RefreshLogin();
+    public void RefreshLoginToggle() { if (_ui) AboutPageView.RefreshLogin(); }
 
     /// <summary>The welcome setup. Runs on first launch; Help → Show Welcome Again replays it.</summary>
     public void ShowOnboarding(int step = OnboardingView.Welcome)
@@ -649,7 +714,7 @@ public partial class MainWindow : Window, IShell
 
     /// <summary>Live pen reports are on while the Pressure page or a pen step of the welcome setup shows.
     /// Asked again once the driver connects, since the setup can reach the pen step before that.</summary>
-    private bool WantsPenData => IsVisible && (_page == PressureTab && !Onboarding.IsVisible || _onboardingWantsPen && Onboarding.IsVisible);
+    private bool WantsPenData => IsVisible && _ui && (_page == PressureTab && !Onboarding.IsVisible || _onboardingWantsPen && Onboarding.IsVisible);
     private bool _onboardingWantsPen;
 
     /// <summary>For the menu bar: open the window on a page (0 Area, 1 Pressure, 2 Buttons, 3 Presets, 4 About).</summary>
@@ -664,6 +729,7 @@ public partial class MainWindow : Window, IShell
     private void ShowPage(int index)
     {
         _page = index;
+        if (!_ui) return;
         AreaPageView.IsVisible = index == AreaTab;
         PressurePageView.IsVisible = index == PressureTab;
         ButtonsPageView.IsVisible = index == ButtonsTab;
@@ -690,6 +756,7 @@ public partial class MainWindow : Window, IShell
 
     private void UpdateSidebar()
     {
+        if (!_ui) return;
         if (Session is not { } s)
         {
             SideTablet.Text = "No tablet";
@@ -720,6 +787,8 @@ public partial class MainWindow : Window, IShell
         string? detail = null, (string Label, Func<Task> Action)? primary = null, (string Label, Func<Task> Action)? secondary = null)
     {
         _permissionsShown = false;
+        _stateReplay = () => ShowState(mood, title, body, detail, primary, secondary);
+        if (!_ui) return;
         StateView.IsVisible = true;
         StateDot.Expression = mood;
         StateTitle.Text = title;
@@ -741,6 +810,8 @@ public partial class MainWindow : Window, IShell
     private void HideState()
     {
         _permissionsShown = false;
+        _stateReplay = null;
+        if (!_ui) return;
         StateView.IsVisible = false;
         Logo.Dot.Expression = DotExpression.Look;
     }
@@ -756,13 +827,16 @@ public partial class MainWindow : Window, IShell
                 MacPermissions.OpenSettings(MacPermissions.HasInputMonitoring ? "Privacy_Accessibility" : "Privacy_ListenEvent");
                 return Task.CompletedTask;
             }));
-        PermissionList.IsVisible = true;
+        _stateReplay = ShowPermissions;
         _permissionsShown = true;
+        if (!_ui) return;
+        PermissionList.IsVisible = true;
         UpdatePermissionRows();
     }
 
     private void UpdatePermissionRows()
     {
+        if (!_ui) return;
         bool input = MacPermissions.HasInputMonitoring, access = MacPermissions.HasAccessibility;
         InputMonitoringOk.IsVisible = input;
         InputMonitoringButton.IsVisible = !input;
@@ -772,12 +846,14 @@ public partial class MainWindow : Window, IShell
 
     private void Celebrate(string message)
     {
+        if (!_ui) return;
         Logo.Dot.Expression = DotExpression.Happy;
         ShowToast(message, () => Logo.Dot.Expression = DotExpression.Look);
     }
 
     private async void ShowToast(string message, Action? after = null)
     {
+        if (!_ui) return;
         _toastCts?.Cancel();
         var cts = _toastCts = new CancellationTokenSource();
         ToastText.Text = message;
@@ -785,6 +861,7 @@ public partial class MainWindow : Window, IShell
         try
         {
             await Task.Delay(2200, cts.Token);
+            if (!_ui) return; // the window closed meanwhile
             Toast.Opacity = 0;
             after?.Invoke();
         }

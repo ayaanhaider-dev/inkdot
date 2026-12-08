@@ -84,6 +84,13 @@ public partial class OnboardingView : UserControl
         _tick = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => Poll());
     }
 
+    // Closing the window mid-setup: stop polling, or the timer keeps this view (and the window's pages) alive.
+    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _tick.Stop();
+    }
+
     /// <summary>Dev only: show one step, as is, for a screenshot.</summary>
     public void PreviewStep(MainWindow window, int step)
     {
